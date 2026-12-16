@@ -39,7 +39,9 @@ Use **Back to my own look** before switching characters. Missions can change you
 cd pedswap-app
 make FB=/path/to/FruitBasket release
 ```
-Needs the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) and a FruitBasket checkout at `v0.2.9`.
+Needs the [PS5 payload SDK](https://github.com/ps5-payload-dev/sdk) and a FruitBasket checkout at [v0.3.1](https://github.com/hadobedo/FruitBasket/releases/tag/v0.3.1).
+
+CI tests the pinned SDK on pushes and pull requests. Every Monday it also tests the latest stable FruitBasket release. You can run either check from [Actions](../../actions/workflows/build.yml).
 
 ## License
 GPL-3.0

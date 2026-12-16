@@ -4,21 +4,57 @@ on:
     branches: ['**']
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '50 6 * * 1'
   workflow_dispatch:
+    inputs:
+      fruitbasket:
+        description: FruitBasket SDK to build against
+        type: choice
+        options: [latest, pinned]
+        default: latest
+# Builds get read access only. The release job below asks for more, and only runs for tag pushes.
 permissions:
-  contents: write
+  contents: read
 env:
+  FRUITBASKET_PIN: v0.3.1
   PS5_SDK_VERSION: v0.50
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      latest: ${{ steps.fb.outputs.latest }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select FruitBasket SDK
+        id: fb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.fruitbasket != 'pinned') }}
+        run: |
+          if [ "$LATEST" = true ]; then
+            out=$(.github/fruitbasket.sh latest)
+            read -r tag sha <<<"$out"
+          else
+            tag=$FRUITBASKET_PIN
+            sha=$(.github/fruitbasket.sh tag "$tag")
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "FruitBasket SDK **$tag** ($sha)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           repository: hadobedo/FruitBasket
-          ref: v0.2.9
+          ref: ${{ steps.fb.outputs.sha }}
           path: fruitbasket
+          persist-credentials: false
+      - name: Check release pin
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/fruitbasket.sh check-pin fruitbasket
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -yq clang lld llvm python3-numpy python3-pil
       - name: PS5 payload SDK
@@ -28,13 +64,29 @@ jobs:
           cc=$(find "$RUNNER_TEMP/sdk" -path '*/bin/prospero-clang' | head -1)
           echo "PS5_PAYLOAD_SDK=$(dirname "$(dirname "$cc")")" >> "$GITHUB_ENV"
       - name: Installer
-        run: make -C pedswap-app FB="$GITHUB_WORKSPACE/fruitbasket" release
+        run: make -C pedswap-app FB="$GITHUB_WORKSPACE/fruitbasket" test release
       - uses: actions/upload-artifact@v4
+        if: steps.fb.outputs.latest != 'true'
         with:
           name: pedswap
           path: pedswap-app/build/install-pedswap.elf
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.latest != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pedswap
+          path: pedswap-app/build
       - name: Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -47,7 +99,6 @@ jobs:
           grep -q '[^[:space:]]' "$notes"
           gh release create "$GITHUB_REF_NAME" pedswap-app/build/install-pedswap.elf --title "PedSwitcher $GITHUB_REF_NAME" --notes-file "$notes"
       - name: Store
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.STORE_TOKEN }}
         run: |
